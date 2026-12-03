@@ -55,7 +55,6 @@ void Component<comp_class>::remove(EntityID entID)
     // Return and warn if it doesn't exist
     if (it == this->ent_IDs.end())
     {
-        std::cout << "[WARNING] Removing a nonexisting entity was attempted, ignoring." << std::endl;
         return;
     }
 
@@ -96,6 +95,7 @@ bool Component<comp_class>::contains(EntityID entID) const
 }
 
 template <typename... Types>
+    requires(sizeof...(Types) > 0)
 std::vector<EntityID> ECS::query() const
 {
     // First we get the storages for the types
@@ -196,20 +196,26 @@ template <typename T>
              !std::is_const_v<T>)
 void ECS::link_component(EntityID id, T &&object)
 {
-    auto &storage = static_cast<Component<T> &>(
-        *this->components.at(typeid(T)));
+    if (this->is_alive(id))
+    {
+        auto &storage = static_cast<Component<T> &>(
+            *this->components.at(typeid(T)));
 
-    storage.insert(id, std::move(object));
+        storage.insert(id, std::move(object));
+    }
+    else
+    {
+        std::cout << "[WARNING] Tried to link a nonexistent entity. Discarding." << std::endl;
+    }
 }
 
 template <typename... Types>
-    requires ((!std::is_reference_v<Types> &&
-               !std::is_const_v<Types>) && ...)
-EntityID ECS::create_entity_and_link_components(Types&&... objects)
+    requires((!std::is_reference_v<Types> && !std::is_const_v<Types>) && ...)
+EntityID ECS::create_entity_and_link_components(Types &&...objects)
 {
     EntityID id = create_entity();
 
-    (link_component(id, std::forward<Types>(objects)), ...);
+    (link_component(id, std::move(objects)), ...);
 
     return id;
 }
@@ -267,7 +273,8 @@ bool ECS::is_alive(EntityID entID) const
 
 void ECS::update(float dt)
 {
-    for (auto &[key,sys] : this->systems){
-        sys->update(*this,dt);
+    for (auto &[key, sys] : this->systems)
+    {
+        sys->update(*this, dt);
     }
 }

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <iostream>
 #include <concepts>
+#include <type_traits>
 
 // An entity is ONLY an ID, actually
 using EntityID = unsigned int;
@@ -80,6 +81,7 @@ private:
 public:
     // Queries
     template <typename... Types>
+        requires(sizeof...(Types) > 0)
     std::vector<EntityID> query() const;
 
     // Component registration
@@ -108,10 +110,10 @@ public:
                  !std::is_const_v<T>)
     void link_component(EntityID id, T &&object);
 
-
     template <typename... Types>
-    requires ((!std::is_reference_v<Types> &&
-               !std::is_const_v<Types>) && ...)
+        requires((!std::is_reference_v<Types> &&
+                  !std::is_const_v<Types>) &&
+                 ...)
     EntityID create_entity_and_link_components(Types &&...objects);
 
     template <typename T>

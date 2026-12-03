@@ -1,28 +1,29 @@
 #include <SFML/Graphics.hpp>
-#include <iostream>
 
 int main()
 {
     sf::RenderWindow window(
         sf::VideoMode({800, 600}),
-        "ECS");
+        "Ball Simulation"
+    );
+
+    window.setFramerateLimit(60);
+
+    sf::CircleShape ball(25.f);
+    ball.setFillColor(sf::Color::Cyan);
+    ball.setOrigin({25.f, 25.f});
+    ball.setPosition({400.f, 300.f});
 
     while (window.isOpen())
     {
-
-        while (const std::optional<sf::Event> event = window.pollEvent())
+        while (const auto event = window.pollEvent())
         {
-
-            if (event.value().is<sf::Event::Closed>())
-            {
+            if (event->is<sf::Event::Closed>())
                 window.close();
-            }
         }
 
-        // window.clear(sf::Color(30, 30, 50));
-
+        window.clear(sf::Color::Black);
+        window.draw(ball);
         window.display();
     }
-
-    return 0;
 }
