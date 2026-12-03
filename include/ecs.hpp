@@ -71,10 +71,7 @@ private:
         std::unique_ptr<IComponent>>
         components;
 
-    std::unordered_map<
-        std::type_index,
-        std::unique_ptr<ISystem>>
-        systems;
+    std::vector<std::unique_ptr<ISystem>> systems;
 
     EntityID nextfreeID = 0;
 
@@ -92,12 +89,9 @@ public:
     void remove_component(bool delete_hanging = false);
 
     // System registration
-    template <typename T>
+    template <typename T, typename... Args>
         requires std::derived_from<T, ISystem>
-    void add_system();
-
-    template <typename T>
-    void remove_system();
+    void add_system(Args &&...args);
 
     // Entity management
     EntityID create_entity();
@@ -132,3 +126,5 @@ public:
     // System execution
     void update(float dt);
 };
+
+#include "ecs.tpp"
