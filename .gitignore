@@ -1,0 +1,8 @@
+# Build directories
+/build/
+/out/
+/cmake-build-*/
+
+# IDE settings
+.vscode/
+.vs/
