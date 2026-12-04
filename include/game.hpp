@@ -1,5 +1,8 @@
 #include <SFML/Graphics.hpp>
 #include "ecs.hpp"
+#include <random>
+
+#define PI 3.14159f
 
 struct Position
 {
@@ -53,53 +56,189 @@ public:
     }
 };
 
+#include <cmath>
+#include <algorithm>
+
 class CollisionSystem : public ISystem
 {
+private:
     sf::RenderWindow *window;
+    unsigned int iterations;
+
+    struct BallView
+    {
+        Position *pos;
+        Velocity *vel;
+        const Ball *ball;
+    };
+
+    void resolve_wall_collision(
+        BallView &b,
+        const sf::Vector2f &window_size)
+    {
+        auto &pos = b.pos->value;
+        auto &vel = b.vel->value;
+
+        const float r = b.ball->radius;
+        const float e = b.ball->restitution;
+
+        // Left wall
+        if (pos.x < r)
+        {
+            pos.x = r;
+
+            if (vel.x < 0.f)
+                vel.x *= -e;
+        }
+
+        // Right wall
+        if (pos.x > window_size.x - r)
+        {
+            pos.x = window_size.x - r;
+
+            if (vel.x > 0.f)
+                vel.x *= -e;
+        }
+
+        // Ceiling
+        if (pos.y < r)
+        {
+            pos.y = r;
+
+            if (vel.y < 0.f)
+                vel.y *= -e;
+        }
+
+        // Floor
+        // Floor
+        const float floor = window_size.y - r;
+
+        if (pos.y > floor)
+        {
+            const float penetration = pos.y - floor;
+
+            pos.y = floor;
+
+            if (vel.y > 0.f)
+            {
+                const float corrected_speed_squared =
+                    vel.y * vel.y - 2.f * 981.f * penetration;
+
+                vel.y = -e * std::sqrt(
+                                 std::max(0.f, corrected_speed_squared));
+            }
+        }
+    }
+
+    void resolve_ball_collision(BallView &a, BallView &b)
+    {
+        auto &pos1 = a.pos->value;
+        auto &pos2 = b.pos->value;
+
+        auto &vel1 = a.vel->value;
+        auto &vel2 = b.vel->value;
+
+        const float radius_sum =
+            a.ball->radius + b.ball->radius;
+
+        const auto delta = pos2 - pos1;
+        const float distance_squared = delta.lengthSquared();
+
+        // No collision
+        if (distance_squared >= radius_sum * radius_sum)
+            return;
+
+        const float distance = std::sqrt(distance_squared);
+
+        // Handle identical center positions
+        const sf::Vector2f normal =
+            distance > 0.f
+                ? delta / distance
+                : sf::Vector2f{1.f, 0.f};
+
+        const float overlap = radius_sum - distance;
+
+        const float inv_mass1 = 1.f / a.ball->mass;
+        const float inv_mass2 = 1.f / b.ball->mass;
+        const float inv_mass_sum = inv_mass1 + inv_mass2;
+
+        const auto relative_velocity = vel2 - vel1;
+
+        const float normal_velocity =
+            relative_velocity.dot(normal);
+
+        // Only apply impulse if the balls are approaching
+        if (normal_velocity < 0.f)
+        {
+            const float e = std::min(
+                a.ball->restitution,
+                b.ball->restitution);
+
+            const float j =
+                -(1.f + e) * normal_velocity / inv_mass_sum;
+
+            const auto impulse = j * normal;
+
+            vel1 -= impulse * inv_mass1;
+            vel2 += impulse * inv_mass2;
+        }
+
+        // Mass-weighted positional correction
+        const auto correction =
+            (overlap / inv_mass_sum) * normal;
+
+        pos1 -= correction * inv_mass1;
+        pos2 += correction * inv_mass2;
+    }
 
 public:
-    CollisionSystem(sf::RenderWindow *iwindow)
+    CollisionSystem(
+        sf::RenderWindow *window,
+        unsigned int iterations = 6)
+        : window(window), iterations(iterations)
     {
-        this->window = iwindow;
     }
 
     void update(ECS &ecs, float dt) override
     {
-        sf::Vector2u window_size = this->window->getSize();
-        for (EntityID id : ecs.query<Position, Velocity, Ball>())
+        const sf::Vector2f window_size(window->getSize());
+
+        const auto ids =
+            ecs.query<Position, Velocity, Ball>();
+
+        std::vector<BallView> balls;
+        balls.reserve(ids.size());
+
+        // Retrieve components only once per update
+        for (EntityID id : ids)
         {
-            auto *pos = ecs.get_mut<Position>(id);
-            auto *vel = ecs.get_mut<Velocity>(id);
-            const auto *ball = ecs.get<Ball>(id);
+            balls.push_back({ecs.get_mut<Position>(id),
+                             ecs.get_mut<Velocity>(id),
+                             ecs.get<Ball>(id)});
+        }
 
-            float r = ball->radius;
+        // Resolve existing wall penetrations first
+        for (auto &ball : balls)
+        {
+            resolve_wall_collision(ball, window_size);
+        }
 
-            // Left wall
-            if (pos->value.x < r)
+        // Iterative collision solver
+        for (unsigned int pass = 0; pass < iterations; ++pass)
+        {
+            // Ball-to-ball collisions
+            for (size_t i = 0; i < balls.size(); ++i)
             {
-                pos->value.x = r;
-                vel->value.x = std::abs(vel->value.x)* ball->restitution;
+                for (size_t j = i + 1; j < balls.size(); ++j)
+                {
+                    resolve_ball_collision(balls[i], balls[j]);
+                }
             }
 
-            // Right wall
-            if (pos->value.x > window_size.x - r)
+            // Resolve wall penetrations caused by ball collisions
+            for (auto &ball : balls)
             {
-                pos->value.x = window_size.x - r;
-                vel->value.x = -std::abs(vel->value.x)* ball->restitution;
-            }
-
-            // Ceiling
-            if (pos->value.y < r)
-            {
-                pos->value.y = r;
-                vel->value.y = std::abs(vel->value.y)* ball->restitution;
-            }
-
-            // Floor
-            if (pos->value.y > window_size.y - r)
-            {
-                pos->value.y = window_size.y - r;
-                vel->value.y = -std::abs(vel->value.y) * ball->restitution;
+                resolve_wall_collision(ball, window_size);
             }
         }
     }
@@ -147,10 +286,13 @@ class SpawnSystem : public ISystem
 {
 private:
     const std::vector<sf::Event> &events;
+    std::mt19937 rng;
+    std::uniform_int_distribution<int> dist;
+    std::uniform_real_distribution<float> fdist;
 
 public:
     SpawnSystem(const std::vector<sf::Event> &events)
-        : events(events)
+        : events(events), rng(42), dist(0, 255), fdist(0, 1.0)
     {
     }
 
@@ -165,79 +307,40 @@ public:
                 {
                     sf::Vector2f position(click->position);
 
+                    const auto r = static_cast<std::uint8_t>(dist(rng));
+                    const auto g = static_cast<std::uint8_t>(dist(rng));
+                    const auto b = static_cast<std::uint8_t>(dist(rng));
+
+                    const auto radius = fdist(rng) * 20 + 10.f;
+                    const auto mass = PI * radius * radius;
+
                     ecs.create_entity_and_link_components(
                         Position{position},
                         Velocity{{0.f, 0.f}},
-                        Ball{20.f, 1.f, 0.9f},
-                        Color{sf::Color::Cyan});
+                        Ball{radius, mass, 0.9f},
+                        Color{sf::Color(r, g, b)});
                 }
             }
         }
     }
 };
 
-class BallCollisionSystem : public ISystem
+class EnergySystem : public ISystem
 {
-private:
-    struct BallView
-    {
-        Position *pos;
-        Velocity *vel;
-        const Ball *ball;
-    };
-
 public:
     void update(ECS &ecs, float dt) override
     {
-        std::vector<EntityID> allballs =
-            ecs.query<Position, Velocity, Ball>();
-
-        std::vector<BallView> balls;
-        balls.reserve(allballs.size());
-
-        for (EntityID id : allballs)
+        float total_energy = 0.f;
+        for (EntityID id : ecs.query<Position, Velocity, Ball>())
         {
-            balls.push_back({ecs.get_mut<Position>(id),
-                             ecs.get_mut<Velocity>(id),
-                             ecs.get<Ball>(id)});
+            const auto *pos = ecs.get<Position>(id);
+            const auto *vel = ecs.get<Velocity>(id);
+            const auto *ball = ecs.get<Ball>(id);
+
+            total_energy += 0.5f * vel->value.lengthSquared() * ball->mass;
+            total_energy -= ball->mass * pos->value.y * 981.f;
         }
-
-        for (size_t i = 0; i < balls.size(); ++i)
-        {
-            auto &ball1 = balls[i];
-
-            for (size_t j = i + 1; j < balls.size(); ++j)
-            {
-                auto &ball2 = balls[j];
-
-                const auto connection_v = ball2.pos->value - ball1.pos->value;
-                const auto distance = connection_v.length();
-                const auto overlap = ball2.ball->radius + ball1.ball->radius - distance;
-
-                if (overlap > 0)
-                {
-                    // Normalize, we don't need to call normalize()
-                    const auto collision_normal = connection_v / distance;
-
-                    const auto vrel = ball2.vel->value - ball1.vel->value;
-
-                    float normal_velocity = vrel.dot(collision_normal);
-
-                    if (normal_velocity < 0)
-                    {
-                        float e = std::min(ball1.ball->restitution, ball2.ball->restitution);
-                        float j = (-(1 + e) * (normal_velocity)) / (1 / ball1.ball->mass + 1 / ball2.ball->mass);
-                        const auto J = j*collision_normal;
-
-                        ball1.vel->value = ball1.vel->value - J/ball1.ball->mass;
-                        ball2.vel->value =ball2.vel->value + J/ball2.ball->mass;
-                    }
-
-                    ball1.pos->value -= (overlap / 2) * collision_normal;
-                    ball2.pos->value += (overlap / 2) * collision_normal;
-                }
-            }
-        }
+        std::cout << total_energy << std::endl;
     }
 };
 
@@ -251,11 +354,12 @@ ECS build_game(sf::RenderWindow *iwindow, const std::vector<sf::Event> &events)
     out_ecs.add_component<Color>();
 
     out_ecs.add_system<SpawnSystem>(events);
-    out_ecs.add_system<GravitySystem>(981.f);
+    out_ecs.add_system<GravitySystem>(981.f * 0.5f);
     out_ecs.add_system<MovementSystem>();
-    out_ecs.add_system<BallCollisionSystem>();
+    out_ecs.add_system<GravitySystem>(981.f * 0.5f);
     out_ecs.add_system<CollisionSystem>(iwindow);
     out_ecs.add_system<RenderingSystem>(iwindow);
+    out_ecs.add_system<EnergySystem>();
 
     return out_ecs;
 }
